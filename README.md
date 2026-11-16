@@ -7,6 +7,7 @@
 ## Запуск
 dotnet build
 dotnet run --project src/Cli
+Запуск із власним файлом: dotnet run --project src/Cli data/sample.json
 
 ## Середовище
 .NET SDK 10.0, [Windows 10]
@@ -20,3 +21,10 @@ dotnet run --project src/Cli
 | self-contained + Trimmed | win-x64 | ~19.3 | ні |
 
 *Self-contained містить копію .NET runtime для конкретної RID, тому займає багато місця, але не вимагає встановленого .NET на машині користувача. Framework-dependent містить лише код застосунку, тому він малий, але потребує .NET 10.*
+
+
+## Інваріанти доменної моделі (Склад)
+* Ідентифікатор (`Id`), артикул (`Sku`), назва (`Name`) та одиниця виміру (`Unit`) товару не можуть бути порожніми або складатися лише з пробілів (`ArgumentException`).
+* Початковий залишок товару під час створення не може бути від'ємним (`ArgumentOutOfRangeException`).
+* Кількість товару при операціях приходу (`RegisterArrival`) та видачі (`Issue`) має бути строго більшою за нуль (`ArgumentOutOfRangeException`).
+* Залишок товару на складі ніколи не може стати меншим за нуль — видача більшої кількості, ніж є в наявності, заборонена (`InvalidOperationException`).
