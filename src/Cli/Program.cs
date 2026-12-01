@@ -1,49 +1,37 @@
-﻿using Core.Domain;
-using Core.Dto;
+﻿using Core;
+using Core.Abstractions;
+using Core.Services;
+using Core.Storage;
 
-Console.WriteLine("=== Сценарій 1: Життєвий цикл та статуси ===");
-Product product = Product.Create("P-001", "sku-001", "Цемент М400", "шт", 100);
-Console.WriteLine($"Створено: {product}");
+// Composition Root: вибір реалізації через фабрику (або тернарний оператор)
+ICatalogStore store = StoreFactory.Create(args, SampleData.Products());
+var service = new CatalogService(store);
 
-TryDo("прихід у статусі Draft", () => product.RegisterArrival(50));
+Console.WriteLine($"=== Режим сховища: {store.GetType().Name} ===");
 
-product.ChangeStatus(ProductStatus.Active);
-product.RegisterArrival(50);
-product.Issue(30);
-Console.WriteLine($"Після активації та руху: {product}");
+// 1. Додавання та зміна стану
+var created = service.Add("SKU-101", "Кабель UTP cat6", "м", 50);
+service.Receive(created.Id, 25);
+service.Issue(created.Id, 10);
 
-TryDo("повернення з Active у Draft", () => product.ChangeStatus(ProductStatus.Draft));
+Console.WriteLine($"\nУсього записів у каталозі: {service.All().Count}");
+foreach (var p in service.All().TakeLast(5))
+    Console.WriteLine($" {p.Id,-10} {p.Sku,-10} {p.Name,-24} {p.Quantity,5} {p.Unit}");
 
-Console.WriteLine("\n=== Сценарій 2: Інваріант двох сутностей ===");
-Warehouse warehouse = Warehouse.Create("W-01", "Головний склад");
-warehouse.AddProduct(product);
-Console.WriteLine($"Додано на склад: {warehouse.Products.Count} поз.");
+// 2. Пошук за id та за предикатом (Додаткове 2)
+var found = service.Find(created.Id);
+Console.WriteLine($"\nЗнайдено за ID ({created.Id}): {found?.Name} — {found?.Quantity} {found?.Unit}");
 
-TryDo("дублювання SKU на складі", () => warehouse.AddProduct(product));
+var lowStock = service.SearchLowStock(40);
+Console.WriteLine($"Товарів із залишком <= 40: {lowStock.Count} шт.");
 
-Console.WriteLine("\n=== Сценарій 3: Валідація DTO з тижня 3 ===");
-var fakeImport = new ImportResult<ProductDto>(
-    [
-        new ProductDto("P-10", "SKU-10", "Фарба", "л", 20),
-        new ProductDto("P-11", "", "Товар без SKU", "шт", 5) // Пройшов CSV, але впаде в домені
-    ],
-    ["рядок 3: помилка парсингу CSV"]
-);
-
-var (validEntities, allErrors) = Product.FromImportResult(fakeImport);
-Console.WriteLine($"Валідних сутностей: {validEntities.Count}");
-foreach (var err in allErrors)
-    Console.WriteLine($" ! {err}");
-
-static void TryDo(string title, Action action)
+// 3. Сценарій відмови
+Console.WriteLine("\n=== Сценарій відмови ===");
+try
 {
-    try
-    {
-        action();
-        Console.WriteLine($" {title}: виняток НЕ спрацював!");
-    }
-    catch (Exception ex)
-    {
-        Console.WriteLine($" {title}: {ex.GetType().Name} - {ex.Message}");
-    }
+    service.Receive("fake-id-999", 10);
+}
+catch (Exception ex)
+{
+    Console.WriteLine($"Помилка перехоплена ({ex.GetType().Name}): {ex.Message}");
 }

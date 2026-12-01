@@ -6,7 +6,8 @@
 
 ## Запуск
 dotnet build
-dotnet run --project src/Cli
+dotnet run --project src/Cli (в пам'яті) 
+dotnet run --project src/Cli -- --file (збереження у файл).
 Запуск із власним файлом: dotnet run --project src/Cli data/sample.json
 
 ## Середовище
@@ -28,3 +29,10 @@ dotnet run --project src/Cli
 * Початковий залишок товару під час створення не може бути від'ємним (`ArgumentOutOfRangeException`).
 * Кількість товару при операціях приходу (`RegisterArrival`) та видачі (`Issue`) має бути строго більшою за нуль (`ArgumentOutOfRangeException`).
 * Залишок товару на складі ніколи не може стати меншим за нуль — видача більшої кількості, ніж є в наявності, заборонена (`InvalidOperationException`).
+
+
+## Інтерфейс сховища: ICatalogStore (Core.Abstractions).
+
+## Реалізації: InMemoryCatalogStore (робота в пам'яті), FileCatalogStore (збереження у JSON через DTO), CachingCatalogStore (декоратор кешування).
+
+## Сервіс: CatalogService (Core.Services).
