@@ -36,3 +36,11 @@ dotnet run --project src/Cli -- --file (збереження у файл).
 ## Реалізації: InMemoryCatalogStore (робота в пам'яті), FileCatalogStore (збереження у JSON через DTO), CachingCatalogStore (декоратор кешування).
 
 ## Сервіс: CatalogService (Core.Services).
+
+
+### Короткий опис подій лабораторної №6
+Подія: CatalogService.Changed (EventHandler<CatalogChangedEventArgs>) сповіщає про зміни Added, Received, Issued, Removed.
+
+Підписники в Cli: локальний метод (лог у консоль та logs/app.log) і лямбда-лічильник із замиканням.
+
+Делегати: FindAll(Func<Product, bool>) для пошуку та ImportBatch(..., Action<string>) для звіту про помилки імпорту.
