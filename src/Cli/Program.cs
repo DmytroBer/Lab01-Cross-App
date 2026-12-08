@@ -1,65 +1,83 @@
-﻿using Cli.Sinks;
-using Core;
-using Core.Abstractions;
-using Core.Dto;
-using Core.Events;
+﻿using Core;
+using Core.Domain;
+using Core.Reports;
 using Core.Services;
 using Core.Storage;
-
-var logPath = Path.Combine(AppContext.BaseDirectory, "logs", "app.log");
-Directory.CreateDirectory(Path.GetDirectoryName(logPath)!);
+using Core.Abstractions;
 
 ICatalogStore store = StoreFactory.Create(args, SampleData.Products());
-// Додаткове 1: передаємо FileSink (або ConsoleSink) через конструктор (ручний DI)
-INotificationSink sink = new FileSink(Path.Combine(AppContext.BaseDirectory, "logs", "sink.log"));
-var service = new CatalogService(store, sink);
+var service = new CatalogService(store);
 
-// Підписник 1: локальний метод (пише в консоль та у logs/app.log)
-void OnCatalogChanged(object? sender, CatalogChangedEventArgs e)
+var items = service.All();
+var command = args.FirstOrDefault(a => !a.StartsWith("--")) ?? "report-top";
+
+switch (command)
 {
-    var line = $"{e.At:HH:mm:ss} {e.Kind,-8} {e.Id} {e.Delta,4:+0;-0} -> залишок {e.QuantityAfter}";
-    Console.WriteLine(line);
-    File.AppendAllText(logPath, line + Environment.NewLine);
+    case "report-top":
+        Console.WriteLine("=== Топ-5 позицій за залишком ===");
+        Print(ReportService.TopByQuantity(items, 5));
+        break;
+
+    case "report-low":
+        Console.WriteLine("=== Дефіцитні позиції (< 10) ===");
+        Print(ReportService.LowStock(items, 10));
+        break;
+
+    case "report-groups":
+        Console.WriteLine("=== Зведення за одиницями виміру ===");
+        foreach (var g in ReportService.ByUnit(items))
+            Console.WriteLine($" {g.Key,-6} позицій: {g.Count,3}  сумарно: {g.TotalQuantity,6}");
+        break;
+
+    case "report-sum":
+        Console.WriteLine("=== Загальні агрегати каталогу ===");
+        var t = ReportService.Totals(items);
+        Console.WriteLine($" позицій {t.Items}, всього {t.Total}, середнє {t.Average:F2}, макс {t.Max}");
+        break;
+
+    case "report-join":
+        Console.WriteLine("=== Зведений звіт товарів та переміщень (GroupJoin) ===");
+        var movements = new[]
+        {
+            new StockMovement("P-001", +50, DateTimeOffset.Now.AddHours(-3)),
+            new StockMovement("P-001", -20, DateTimeOffset.Now.AddHours(-1)),
+            new StockMovement("P-005", +10, DateTimeOffset.Now.AddMinutes(-30))
+        };
+        foreach (var line in ReportService.JoinWithMovements(items, movements).Take(6))
+           Console.WriteLine($" {line.Sku,-10} {line.Name,-24} операцій: {line.OperationsCount,2}  рух: {line.NetDelta,4:+0;-0;0}");
+        break;
+
+    case "report-bench":
+        Console.WriteLine("=== Бенчмарк на 100 000 записах ===");
+        var (streamingMs, materializedMs) = ReportService.Benchmark100k();
+        Console.WriteLine($" Потоковий ланцюжок (без проміжного ToList): {streamingMs} мс");
+        Console.WriteLine($" Із проміжним ToList() на кожному кроці:     {materializedMs} мс");
+        break;
+
+    default:
+        Console.WriteLine("Доступні команди: report-top | report-low | report-groups | report-sum | report-join | report-bench");
+        break;
 }
 
-// Підписник 2: лямбда із замиканням над змінною changes
-int changes = 0;
-service.Changed += (_, _) => changes++;
-service.Changed += OnCatalogChanged;
+Console.WriteLine("\n=== Демонстрація відкладеного виконання LINQ ===");
+var source = service.All().ToList();
+var query = ReportService.LowStockDeferred(source, 10); // запит побудовано, але ще не виконано
+Console.WriteLine($"Дефіцитних до змін:    {query.Count()}");
 
-Console.WriteLine("=== 1. Успішні операції та робота двох підписників ===");
-var created = service.Add("SKU-101", "Кабель UTP cat6", "м", 50);
-service.Receive(created.Id, 25);
-service.Issue(created.Id, 10);
-Console.WriteLine($"Подій зафіксовано лічильником: {changes}");
+source.Add(Product.Create("tmp00001", "SKU-999", "Скоба монтажна", "шт", 3));
+Console.WriteLine($"Дефіцитних після змін: {query.Count()}"); // перерахувалося на оновленому списку
 
-Console.WriteLine("\n=== 2. Відписка (-=) від OnCatalogChanged ===");
-service.Changed -= OnCatalogChanged;
-service.Receive(created.Id, 5); // Консоль та app.log мовчать, але changes зросте
-Console.WriteLine($"Після тихої операції подій у лічильнику: {changes}");
+var snapshot = query.ToList(); // матеріалізація результату
+source.Clear();
+Console.WriteLine($"У знімку лишилось:     {snapshot.Count}"); // зафіксований знімок не змінився
 
-Console.WriteLine("\n=== 3. Сценарій відмови (подія НЕ виникає) ===");
-try
+static void Print(IReadOnlyList<StockLine> lines)
 {
-    service.Receive(created.Id, -15);
+    if (lines.Count == 0)
+    {
+        Console.WriteLine(" (немає записів)");
+        return;
+    }
+    foreach (var l in lines)
+        Console.WriteLine($" {l.Sku,-10} {l.Name,-24} {l.Quantity,6} {l.Unit}");
 }
-catch (Exception ex)
-{
-    Console.WriteLine($"Помилка ({ex.GetType().Name}): {ex.Message}");
-}
-Console.WriteLine($"Лічильник подій після помилки не змінився: {changes}");
-
-Console.WriteLine("\n=== 4. Пошук через делегат Func<Product, bool> ===");
-var lowStock = service.FindAll(p => p.Quantity < 50);
-Console.WriteLine($"Товарів із залишком < 50 ({lowStock.Count} шт.):");
-foreach (var p in lowStock)
-    Console.WriteLine($" - {p.Sku}: {p.Name} ({p.Quantity} {p.Unit})");
-
-Console.WriteLine("\n=== 5. Пакетний імпорт із делегатом Action<string> (Додаткове 2) ===");
-var incomingDtos = new[]
-{
-    new ProductDto(Guid.NewGuid().ToString("N")[..8], "SKU-202", "Ізолента ПВХ", "шт", 80),
-    new ProductDto("BAD-01", "", "Товар без артикулу", "шт", 10) // Порушує інваріант
-};
-int count = service.ImportBatch(incomingDtos, error => Console.WriteLine($" [Звіт імпорту] {error}"));
-Console.WriteLine($"Успішно імпортовано: {count}");
